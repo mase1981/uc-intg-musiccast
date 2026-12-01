@@ -483,6 +483,30 @@ class YamahaMusicCastClient:
             _LOG.debug(f"Device verification failed for {ip_address}:{port} (SSL: {use_ssl}): {e}")
             return None
     
+    async def get_tone_control_range(self, zone: str = "main") -> Optional[Dict[str, int]]:
+        """Return the bass/treble range when the zone supports tone control."""
+        try:
+            features = await self.get_features()
+            for zone_info in features.get("zone", []):
+                if zone_info.get("id") != zone:
+                    continue
+                if "tone_control" not in zone_info.get("func_list", []):
+                    return None
+                limits = {"min": -12, "max": 12, "step": 1}
+                for range_step in zone_info.get("range_step", []):
+                    if range_step.get("id") == "tone_control":
+                        limits = {
+                            "min": int(range_step.get("min", -12)),
+                            "max": int(range_step.get("max", 12)),
+                            "step": max(1, int(range_step.get("step", 1))),
+                        }
+                        break
+                return limits
+            return None
+        except Exception as e:
+            _LOG.error(f"Failed to read tone control range: {e}")
+            return None
+
     async def get_scene_support(self, zone: str = "main") -> bool:
         """Check if zone supports scene recall."""
         try:

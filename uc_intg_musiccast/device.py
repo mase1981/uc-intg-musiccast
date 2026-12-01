@@ -34,6 +34,7 @@ class MusicCastDevice(PollingDevice):
         self._state: str = "UNAVAILABLE"
         self._consecutive_failures: int = 0
         self._reconnect_poll_count: int = 0
+        self._connect_lock = asyncio.Lock()
 
         self._power: str = "standby"
         self._volume: int = 0
@@ -59,6 +60,9 @@ class MusicCastDevice(PollingDevice):
         self._model_name: str = "MusicCast"
         self._preset_info: dict[int, str] = {}
         self._current_preset_name: str = ""
+        self._tone_range: dict[str, int] | None = None
+        self._bass: int = 0
+        self._treble: int = 0
 
     @property
     def identifier(self) -> str:
@@ -192,6 +196,18 @@ class MusicCastDevice(PollingDevice):
     def current_preset_name(self) -> str:
         return self._current_preset_name
 
+    @property
+    def tone_range(self) -> dict[str, int] | None:
+        return self._tone_range
+
+    @property
+    def bass(self) -> int:
+        return self._bass
+
+    @property
+    def treble(self) -> int:
+        return self._treble
+
     def get_preset_num_by_name(self, name: str) -> int | None:
         for num, preset_name in self._preset_info.items():
             if preset_name == name:
@@ -203,7 +219,13 @@ class MusicCastDevice(PollingDevice):
                 pass
         return None
 
+    async def connect(self) -> bool:
+        async with self._connect_lock:
+            return await super().connect()
+
     async def establish_connection(self) -> YamahaMusicCastClient:
+        if self._client is not None:
+            await self._client.close()
         self._client = YamahaMusicCastClient(
             self._device_config.address,
             port=self._device_config.port,
@@ -218,6 +240,7 @@ class MusicCastDevice(PollingDevice):
             self._available_inputs = await self._client.get_available_inputs()
             self._available_sound_programs = await self._client.get_available_sound_programs()
             self._scene_support = await self._client.get_scene_support()
+            self._tone_range = await self._client.get_tone_control_range()
             _LOG.info(
                 "[%s] %d inputs, %d sound programs, scenes: %s",
                 self.log_id,
@@ -298,6 +321,12 @@ class MusicCastDevice(PollingDevice):
             (src["name"] for src in self._available_inputs if src["id"] == status.input),
             status.input_text or status.input.replace("_", " ").title(),
         )
+        tone = status.tone_control if isinstance(status.tone_control, dict) else {}
+        try:
+            self._bass = int(tone.get("bass", self._bass))
+            self._treble = int(tone.get("treble", self._treble))
+        except (TypeError, ValueError):
+            pass
         self._sound_program = status.sound_program
         self._sound_program_name = SOUND_MODE_MAPPING.get(
             status.sound_program, status.sound_program.replace("_", " ").title()
@@ -336,11 +365,12 @@ class MusicCastDevice(PollingDevice):
             return False
 
     async def disconnect(self) -> None:
-        if self._client:
-            await self._client.close()
-            self._client = None
-        self._state = "UNAVAILABLE"
-        await super().disconnect()
+        async with self._connect_lock:
+            if self._client:
+                await self._client.close()
+                self._client = None
+            self._state = "UNAVAILABLE"
+            await super().disconnect()
 
     async def set_power(self, power: str) -> None:
         await self._client.set_power(power=power)
@@ -360,6 +390,14 @@ class MusicCastDevice(PollingDevice):
 
     async def set_input(self, input_id: str) -> None:
         await self._client.set_input(input_source=input_id)
+
+    async def set_tone(self, bass: int | None = None, treble: int | None = None) -> None:
+        await self._client.set_tone_control(bass=bass, treble=treble)
+        if bass is not None:
+            self._bass = bass
+        if treble is not None:
+            self._treble = treble
+        self.push_update()
 
     async def set_sound_program(self, program_id: str) -> None:
         await self._client.set_sound_program(program=program_id)

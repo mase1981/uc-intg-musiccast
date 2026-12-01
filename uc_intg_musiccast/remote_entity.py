@@ -170,7 +170,10 @@ class MusicCastRemote(RemoteEntity):
                     return await self._execute_command(command)
 
             if cmd_id == remote.Commands.SEND_CMD_SEQUENCE and params:
-                for command in params.get("sequence", []):
+                sequence = params.get("sequence", [])
+                if isinstance(sequence, str):
+                    sequence = [c.strip() for c in sequence.split(",") if c.strip()]
+                for command in sequence:
                     result = await self._execute_command(command)
                     if result != StatusCodes.OK:
                         return result

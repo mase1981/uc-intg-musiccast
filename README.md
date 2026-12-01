@@ -64,6 +64,7 @@ Real-time display of device and playback status:
 #### **Multi-Entity Integration**
 - **Media Player Entity**: Primary control interface with full media features (one per device)
 - **Remote Entity**: Button-based control for traditional remote experience (one per device)
+- **Bass / Treble Numbers**: Slider entities on devices that support tone control (Remote firmware 2.14.0 or newer)
 - **Synchronized State**: All entities reflect real device status
 - **Independent Control**: Each device operates independently
 

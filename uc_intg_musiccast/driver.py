@@ -12,6 +12,7 @@ from ucapi_framework import BaseIntegrationDriver
 from uc_intg_musiccast.config import MusicCastConfig
 from uc_intg_musiccast.device import MusicCastDevice
 from uc_intg_musiccast.media_player_entity import MusicCastMediaPlayer
+from uc_intg_musiccast.number_entity import create_numbers
 from uc_intg_musiccast.remote_entity import MusicCastRemote
 from uc_intg_musiccast.sensor_entity import create_sensors
 from uc_intg_musiccast.select_entity import create_selects
@@ -30,6 +31,7 @@ class MusicCastDriver(BaseIntegrationDriver[MusicCastDevice, MusicCastConfig]):
                 MusicCastRemote,
                 lambda cfg, dev: create_sensors(cfg, dev),
                 lambda cfg, dev: create_selects(cfg, dev),
+                lambda cfg, dev: create_numbers(cfg, dev),
             ],
             driver_id="uc-intg-musiccast",
             require_connection_before_registry=True,
