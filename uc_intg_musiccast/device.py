@@ -63,6 +63,7 @@ class MusicCastDevice(PollingDevice):
         self._tone_range: dict[str, int] | None = None
         self._bass: int = 0
         self._treble: int = 0
+        self._refresh_task: asyncio.Task | None = None
 
     @property
     def identifier(self) -> str:
@@ -96,7 +97,7 @@ class MusicCastDevice(PollingDevice):
     def volume_percent(self) -> int:
         if self._max_volume <= 0:
             return 0
-        return min(100, max(0, int((self._volume / self._max_volume) * 100)))
+        return min(100, max(0, round(self._volume / self._max_volume * 100)))
 
     @property
     def muted(self) -> bool:
@@ -365,6 +366,8 @@ class MusicCastDevice(PollingDevice):
             return False
 
     async def disconnect(self) -> None:
+        if self._refresh_task:
+            self._refresh_task.cancel()
         async with self._connect_lock:
             if self._client:
                 await self._client.close()
@@ -372,24 +375,51 @@ class MusicCastDevice(PollingDevice):
             self._state = "UNAVAILABLE"
             await super().disconnect()
 
+    def _refresh_soon(self, *delays: float) -> None:
+        self.push_update()
+        if self._refresh_task and not self._refresh_task.done():
+            self._refresh_task.cancel()
+        self._refresh_task = asyncio.create_task(self._refresh_after(delays))
+
+    async def _refresh_after(self, delays: tuple[float, ...]) -> None:
+        for delay in delays:
+            await asyncio.sleep(delay)
+            try:
+                await self._update_state()
+            except Exception as err:
+                _LOG.debug("[%s] Refresh failed: %s", self.log_id, err)
+            else:
+                self.push_update()
+
+    async def _step_volume(self, direction: str, step: int) -> None:
+        await self._client.set_volume(direction=direction, step=1)
+        self._volume = min(self._max_volume, max(0, self._volume + step))
+        self._refresh_soon(0.4)
+
     async def set_power(self, power: str) -> None:
         await self._client.set_power(power=power)
+        self._refresh_soon(1, 2)
 
     async def set_volume(self, volume: int) -> None:
-        device_vol = min(self._max_volume, max(0, int((volume / 100) * self._max_volume)))
+        device_vol = min(self._max_volume, max(0, round(volume / 100 * self._max_volume)))
         await self._client.set_volume(volume=device_vol)
+        self._volume = device_vol
+        self._refresh_soon(0.4)
 
     async def volume_up(self) -> None:
-        await self._client.set_volume(direction="up", step=1)
+        await self._step_volume("up", 1)
 
     async def volume_down(self) -> None:
-        await self._client.set_volume(direction="down", step=1)
+        await self._step_volume("down", -1)
 
     async def set_mute(self, enable: bool) -> None:
         await self._client.set_mute(enable=enable)
+        self._muted = enable
+        self._refresh_soon(0.4)
 
     async def set_input(self, input_id: str) -> None:
         await self._client.set_input(input_source=input_id)
+        self._refresh_soon(1, 2)
 
     async def set_tone(self, bass: int | None = None, treble: int | None = None) -> None:
         await self._client.set_tone_control(bass=bass, treble=treble)
@@ -404,12 +434,13 @@ class MusicCastDevice(PollingDevice):
 
     async def set_playback(self, playback: str) -> None:
         await self._client.set_playback(playback)
+        self._refresh_soon(0.5, 2)
 
     async def play_pause(self) -> None:
         if self._playback == "play":
-            await self._client.set_playback("pause")
+            await self.set_playback("pause")
         else:
-            await self._client.set_playback("play")
+            await self.set_playback("play")
 
     async def set_repeat(self, repeat: str) -> None:
         await self._client.set_repeat(repeat)
@@ -427,6 +458,7 @@ class MusicCastDevice(PollingDevice):
         await self._client.recall_preset(num=num)
         name = self._preset_info.get(num, f"Preset {num}")
         self._current_preset_name = name
+        self._refresh_soon(1, 2)
 
     async def recall_scene(self, num: int) -> None:
         await self._client.recall_scene(num=num)
