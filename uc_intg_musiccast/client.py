@@ -170,6 +170,16 @@ class YamahaMusicCastClient:
                 ssl_context = ssl.create_default_context()
                 ssl_context.check_hostname = False
                 ssl_context.verify_mode = ssl.CERT_NONE
+                # Older Yamaha firmware only offers legacy TLS versions and weak ciphers
+                try:
+                    ssl_context.minimum_version = ssl.TLSVersion.TLSv1
+                except (ValueError, AttributeError) as err:
+                    _LOG.debug("Cannot lower minimum TLS version: %s", err)
+                try:
+                    ssl_context.set_ciphers("ALL:@SECLEVEL=0")
+                except ssl.SSLError as err:
+                    _LOG.debug("Cannot enable legacy ciphers: %s", err)
+                ssl_context.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
                 connector = aiohttp.TCPConnector(ssl=ssl_context)
                 _LOG.debug("Created SSL connector with certificate verification disabled")
             else:
